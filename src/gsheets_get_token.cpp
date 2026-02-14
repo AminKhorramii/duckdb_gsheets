@@ -2,14 +2,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#include <fstream>
-#include "gsheets_requests.hpp"
-#include "gsheets_utils.hpp"
-#include "duckdb/common/exception.hpp"
-#include "duckdb/main/secret/secret_manager.hpp"
-#include "gsheets_get_token.hpp"
-#include "gsheets_auth.hpp"
 
+#ifndef EMSCRIPTEN
+#include <fstream>
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 
@@ -17,6 +12,14 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#endif
+
+#include "gsheets_requests.hpp"
+#include "gsheets_utils.hpp"
+#include "duckdb/common/exception.hpp"
+#include "duckdb/main/secret/secret_manager.hpp"
+#include "gsheets_get_token.hpp"
+#include "gsheets_auth.hpp"
 
 #include <json.hpp>
 using json = nlohmann::json;
@@ -71,6 +74,8 @@ void base64encode(char *output, const char *input, size_t input_length) {
 	output[output_index] = '\0';
 }
 
+#ifndef EMSCRIPTEN
+// JWT token generation using OpenSSL (not available in WASM)
 TokenDetails get_token(ClientContext &context, const KeyValueSecret *kv_secret) {
 	const char *header = "{\"alg\":\"RS256\",\"typ\":\"JWT\"}";
 
@@ -228,4 +233,19 @@ std::string get_token_and_cache(ClientContext &context, CatalogTransaction &tran
 	std::string token_string = repulled_token_value.ToString();
 	return token_string;
 }
+
+#else
+// WASM stub implementations - service account JWT not supported in browser
+TokenDetails get_token(ClientContext &context, const KeyValueSecret *kv_secret) {
+	throw IOException("Service account JWT token generation is not supported in WASM. "
+	                  "Use: CREATE SECRET (TYPE gsheet, PROVIDER access_token, TOKEN 'ya29...')");
+}
+
+std::string get_token_and_cache(ClientContext &context, CatalogTransaction &transaction,
+                                const KeyValueSecret *kv_secret) {
+	throw IOException("Service account JWT token generation is not supported in WASM. "
+	                  "Use: CREATE SECRET (TYPE gsheet, PROVIDER access_token, TOKEN 'ya29...')");
+}
+#endif
+
 } // namespace duckdb

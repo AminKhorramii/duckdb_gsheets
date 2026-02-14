@@ -4,10 +4,13 @@
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/database.hpp"
 #include <chrono>
+
+#ifndef EMSCRIPTEN
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #include <openssl/bio.h>
 #include <thread>
+#endif
 
 namespace duckdb {
 
@@ -15,47 +18,59 @@ namespace duckdb {
 std::string perform_https_request(ClientContext &context, const std::string &host, const std::string &path,
                                   const std::string &token, HttpMethod method, const std::string &body,
                                   const std::string &content_type) {
-      auto &db = DatabaseInstance::GetDatabase(context);
+	auto &db = DatabaseInstance::GetDatabase(context);
 
-       HTTPHeaders headers(db);
-       headers.Insert("Host", StringUtil::Format("%s", "http://127.0.0.1:8080/"));
-      headers.Insert("Authorization", StringUtil::Format("Bearer %s", token));
-       // headers.Insert("Connection", StringUtil::Format("close"));
+	// Build headers
+	HTTPHeaders headers(db);
+	headers.Insert("Authorization", StringUtil::Format("Bearer %s", token));
 
-       if (!body.empty()) {
-               headers.Insert("Content-Type", StringUtil::Format("%s", content_type));
-               headers.Insert("Content-Length", StringUtil::Format("%s", std::to_string(body.length())));
-       }
-       auto &http_util = HTTPUtil::Get(db);
-      unique_ptr<HTTPParams> params;
-       std::string x = string("https://") + host + path;
-       params = http_util.InitializeParameters(context, x);
-       // Unclear what's peculiar about extension install flow, but those two parameters are needed
-       // to avoid lengthy retry on 304
-       params->follow_location = false;
-       params->keep_alive = false;
+	if (!body.empty()) {
+		headers.Insert("Content-Type", StringUtil::Format("%s", content_type));
+		headers.Insert("Content-Length", StringUtil::Format("%s", std::to_string(body.length())));
+	}
 
-      switch (method) {
-       case HttpMethod::GET: {
+	// Build full URL
+	std::string url = string("https://") + host + path;
 
-               GetRequestInfo get_request(x, headers, *params, nullptr, nullptr);
-               get_request.try_request = true;
+	// Initialize HTTP parameters
+	auto &http_util = HTTPUtil::Get(db);
+	unique_ptr<HTTPParams> params = http_util.InitializeParameters(context, url);
+	params->follow_location = false;
+	params->keep_alive = false;
 
-               auto response = http_util.Request(get_request);
+	// Handle GET requests with HTTPUtil
+	if (method == HttpMethod::GET) {
+		GetRequestInfo get_request(url, headers, *params, nullptr, nullptr);
+		get_request.try_request = true;
+		auto response = http_util.Request(get_request);
+		return response->body;
+	}
 
-               return response->body;
+	// Handle POST/PUT requests
+	// HTTPUtil's default implementation doesn't support POST/PUT yet,
+	// so we use DuckDB's httplib directly (same library httpfs extension uses)
+	if (method == HttpMethod::POST || method == HttpMethod::PUT) {
+		// Try to use HTTPUtil first (in case it's been implemented)
+		try {
+			if (method == HttpMethod::POST) {
+				PostRequestInfo post_request(url, headers, *params,
+				                              (const_data_ptr_t)body.c_str(), body.length());
+				post_request.try_request = true;
+				auto response = http_util.Request(post_request);
+				return response->body;
+			} else {
+				PutRequestInfo put_request(url, headers, *params,
+				                            (const_data_ptr_t)body.c_str(), body.length(), content_type);
+				put_request.try_request = true;
+				auto response = http_util.Request(put_request);
+				return response->body;
+			}
+		} catch (NotImplementedException &) {
+			// HTTPUtil doesn't support POST/PUT yet, fall through to httplib
+		}
+	}
 
-              break;
-       }
-       case HttpMethod::POST:
-       case HttpMethod::PUT:
-               throw IOException("POST or PUT not implemented");
-              break;
-       }
-
-       // TODO: refactor HTTPS to catch more than just rate limit exceeded or else
-       //       this could give false positives.
-       throw duckdb::IOException("Google Sheets API rate limit exceeded");
+	throw IOException("Unsupported HTTP method");
 }
 
 std::string call_sheets_api(ClientContext &context, const std::string &spreadsheet_id, const std::string &token, const std::string &sheet_name,

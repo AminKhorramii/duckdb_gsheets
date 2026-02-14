@@ -4,14 +4,17 @@
 #include "gsheets_utils.hpp"
 #include "gsheets_get_token.hpp"
 
+#ifndef EMSCRIPTEN
 #include <fstream>
 #include <cstdlib>
+#endif
 #include <json.hpp>
 
 using json = nlohmann::json;
 
 namespace duckdb {
 
+#ifndef EMSCRIPTEN
 std::string read_token_from_file(const std::string &file_path) {
 	std::ifstream file(file_path);
 	if (!file.is_open()) {
@@ -21,6 +24,7 @@ std::string read_token_from_file(const std::string &file_path) {
 	std::getline(file, token);
 	return token;
 }
+#endif
 
 // This code is copied, with minor modifications from
 // https://github.com/duckdb/duckdb_azure/blob/main/src/azure_secret.cpp
@@ -57,6 +61,7 @@ static unique_ptr<BaseSecret> CreateGsheetSecretFromAccessToken(ClientContext &c
 	return std::move(result);
 }
 
+#ifndef EMSCRIPTEN
 static unique_ptr<BaseSecret> CreateGsheetSecretFromOAuth(ClientContext &context, CreateSecretInput &input) {
 	auto scope = input.scope;
 
@@ -73,7 +78,14 @@ static unique_ptr<BaseSecret> CreateGsheetSecretFromOAuth(ClientContext &context
 
 	return std::move(result);
 }
+#else
+static unique_ptr<BaseSecret> CreateGsheetSecretFromOAuth(ClientContext &context, CreateSecretInput &input) {
+	throw IOException("OAuth interactive flow is not available in WASM. "
+	                  "Use: CREATE SECRET (TYPE gsheet, PROVIDER access_token, TOKEN 'ya29...')");
+}
+#endif
 
+#ifndef EMSCRIPTEN
 // TODO: Maybe this should be a KeyValueSecret
 static unique_ptr<BaseSecret> CreateGsheetSecretFromKeyFile(ClientContext &context, CreateSecretInput &input) {
 	auto scope = input.scope;
@@ -112,6 +124,12 @@ static unique_ptr<BaseSecret> CreateGsheetSecretFromKeyFile(ClientContext &conte
 
 	return std::move(result);
 }
+#else
+static unique_ptr<BaseSecret> CreateGsheetSecretFromKeyFile(ClientContext &context, CreateSecretInput &input) {
+	throw IOException("Service account key files are not supported in WASM. "
+	                  "Use: CREATE SECRET (TYPE gsheet, PROVIDER access_token, TOKEN 'ya29...')");
+}
+#endif
 
 void CreateGsheetSecretFunctions::Register(ExtensionLoader &loader) {
 	string type = "gsheet";
@@ -143,6 +161,7 @@ void CreateGsheetSecretFunctions::Register(ExtensionLoader &loader) {
 	loader.RegisterFunction(key_file_function);
 }
 
+#ifndef EMSCRIPTEN
 std::string InitiateOAuthFlow() {
 	// This is using the Web App OAuth flow, as I can't figure out desktop app flow.
 	const std::string client_id = "793766532675-rehqgocfn88h0nl88322ht6d1i12kl4e.apps.googleusercontent.com";
@@ -160,14 +179,14 @@ std::string InitiateOAuthFlow() {
 	std::cout << "Visit the below URL to authorize DuckDB GSheets" << '\n';
 	std::cout << auth_request_url << '\n';
 
-// Open the URL in the user's default browser
-#ifdef _WIN32
-	system(("start \"\" \"" + auth_request_url + "\"").c_str());
-#elif __APPLE__
-	system(("open \"" + auth_request_url + "\"").c_str());
-#elif __linux__
-	system(("xdg-open \"" + auth_request_url + "\"").c_str());
-#endif
+	// Open the URL in the user's default browser
+	#ifdef _WIN32
+		system(("start \"\" \"" + auth_request_url + "\"").c_str());
+	#elif __APPLE__
+		system(("open \"" + auth_request_url + "\"").c_str());
+	#elif __linux__
+		system(("xdg-open \"" + auth_request_url + "\"").c_str());
+	#endif
 
 	std::cout << "After granting permission, enter the token: ";
 	std::string access_token;
@@ -175,5 +194,6 @@ std::string InitiateOAuthFlow() {
 
 	return access_token;
 }
+#endif
 
 } // namespace duckdb

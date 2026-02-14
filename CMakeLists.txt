@@ -3,13 +3,17 @@ cmake_minimum_required(VERSION 3.5)
 # Set extension name here
 set(TARGET_NAME gsheets)
 
-# Find OpenSSL package
-find_package(OpenSSL REQUIRED)
-
 set(EXTENSION_NAME ${TARGET_NAME}_extension)
 set(LOADABLE_EXTENSION_NAME ${TARGET_NAME}_loadable_extension)
 
 project(${TARGET_NAME})
+
+# Find OpenSSL package (not needed in WASM/Emscripten builds)
+# This must come AFTER project() so that EMSCRIPTEN is defined
+if(NOT EMSCRIPTEN)
+  find_package(OpenSSL REQUIRED)
+endif()
+
 include_directories(src/include)
 include_directories(third_party)
 
@@ -30,9 +34,11 @@ if (EMSCRIPTEN)
   set (DUCKDB_EXTENSION_GSHEETS_LINKED_LIBS "../../vcpkg_installed/wasm32-emscripten/lib/lib*.a")
 endif()
 
-# Link OpenSSL in both the static library as the loadable extension
-target_link_libraries(${EXTENSION_NAME} OpenSSL::SSL OpenSSL::Crypto)
-target_link_libraries(${LOADABLE_EXTENSION_NAME} OpenSSL::SSL OpenSSL::Crypto)
+# Link OpenSSL in both the static library as the loadable extension (native builds only)
+if(NOT EMSCRIPTEN)
+  target_link_libraries(${EXTENSION_NAME} OpenSSL::SSL OpenSSL::Crypto)
+  target_link_libraries(${LOADABLE_EXTENSION_NAME} OpenSSL::SSL OpenSSL::Crypto)
+endif()
 
 install(
   TARGETS ${EXTENSION_NAME}

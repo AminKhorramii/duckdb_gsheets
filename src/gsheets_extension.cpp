@@ -15,11 +15,13 @@
 #include "gsheets_copy.hpp"
 #include "gsheets_read.hpp"
 
-// OpenSSL linked through vcpkg
+// OpenSSL linked through vcpkg (not available in WASM/Emscripten)
+#ifndef EMSCRIPTEN
 #include <openssl/opensslv.h>
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #include <openssl/bio.h>
+#endif
 
 namespace duckdb {
 
